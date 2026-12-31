@@ -22,7 +22,8 @@
 
 #define TAG "NfcRoller"
 
-#define NFC_ROLLER_DIR          EXT_PATH("nfc")
+#define NFC_ROLLER_ROOT_DIR     STORAGE_EXT_PATH_PREFIX
+#define NFC_ROLLER_DEFAULT_DIR  EXT_PATH("nfc")
 #define NFC_ROLLER_EXT          ".nfc"
 #define NFC_ROLLER_NAME_MAX_LEN 256
 
@@ -31,12 +32,13 @@
 #define NFC_ROLLER_DELAY_STEP_MS    500U
 #define NFC_ROLLER_DELAY_DEFAULT_MS 1000U
 
-#define NFC_ROLLER_SELECT_VISIBLE_ROWS 4U
-#define NFC_ROLLER_SELECT_ACTION_ROWS  2U /* Row 0: Select All, Row 1: Select None */
+#define NFC_ROLLER_LIST_VISIBLE_ROWS  4U
+#define NFC_ROLLER_SELECT_ACTION_ROWS 3U /* Row 0: Dir, Row 1: Select All, Row 2: Select None */
 
 typedef enum {
     AppViewMain,
     AppViewSelect,
+    AppViewFolder,
 } AppView;
 
 typedef enum {
@@ -65,6 +67,7 @@ typedef struct {
     NfcDevice* nfc_device;
     NfcListener* listener;
 
+    FuriString* current_dir;
     NfcRollerFile* files;
     size_t file_count;
     size_t file_capacity;
@@ -76,6 +79,14 @@ typedef struct {
     AppView view;
     size_t select_cursor;
     size_t select_scroll;
+
+    /* Folder browser state */
+    FuriString* browse_dir;
+    FuriString** subdirs;
+    size_t subdir_count;
+    size_t subdir_capacity;
+    size_t folder_cursor;
+    size_t folder_scroll;
 
     uint32_t delay_ms;
     bool is_rolling;
@@ -109,6 +120,18 @@ static void nfc_roller_sort_files(NfcRollerApp* app) {
     }
 }
 
+static void nfc_roller_sort_subdirs(NfcRollerApp* app) {
+    for(size_t i = 1; i < app->subdir_count; i++) {
+        FuriString* key = app->subdirs[i];
+        size_t j = i;
+        while(j > 0 && strcmp(furi_string_get_cstr(app->subdirs[j - 1]), furi_string_get_cstr(key)) > 0) {
+            app->subdirs[j] = app->subdirs[j - 1];
+            j--;
+        }
+        app->subdirs[j] = key;
+    }
+}
+
 static void nfc_roller_free_files(NfcRollerApp* app) {
     if(app->files) {
         for(size_t i = 0; i < app->file_count; i++) {
@@ -124,6 +147,22 @@ static void nfc_roller_free_files(NfcRollerApp* app) {
     app->selected_pos = 0;
     app->select_cursor = 0;
     app->select_scroll = 0;
+}
+
+static void nfc_roller_free_subdirs(NfcRollerApp* app) {
+    if(app->subdirs) {
+        for(size_t i = 0; i < app->subdir_count; i++) {
+            if(app->subdirs[i]) {
+                furi_string_free(app->subdirs[i]);
+            }
+        }
+        free(app->subdirs);
+        app->subdirs = NULL;
+    }
+    app->subdir_count = 0;
+    app->subdir_capacity = 0;
+    app->folder_cursor = 0;
+    app->folder_scroll = 0;
 }
 
 static bool nfc_roller_append_file(NfcRollerApp* app, const char* name) {
@@ -146,6 +185,27 @@ static bool nfc_roller_append_file(NfcRollerApp* app, const char* name) {
     app->files[app->file_count].name = entry;
     app->files[app->file_count].selected = true; /* All keys selected by default */
     app->file_count++;
+    return true;
+}
+
+static bool nfc_roller_append_subdir(NfcRollerApp* app, const char* name) {
+    if(app->subdir_count >= app->subdir_capacity) {
+        size_t new_capacity = (app->subdir_capacity == 0) ? 16 : (app->subdir_capacity * 2);
+        FuriString** new_dirs = realloc(app->subdirs, new_capacity * sizeof(FuriString*));
+        if(!new_dirs) {
+            FURI_LOG_E(TAG, "Failed to grow subdir list");
+            return false;
+        }
+        app->subdirs = new_dirs;
+        app->subdir_capacity = new_capacity;
+    }
+
+    FuriString* entry = furi_string_alloc_set_str(name);
+    if(!entry) {
+        return false;
+    }
+
+    app->subdirs[app->subdir_count++] = entry;
     return true;
 }
 
@@ -179,10 +239,11 @@ static bool nfc_roller_get_selected_file_index(
 static void nfc_roller_scan_files(NfcRollerApp* app) {
     nfc_roller_free_files(app);
 
+    const char* dir_path = furi_string_get_cstr(app->current_dir);
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* dir = storage_file_alloc(storage);
 
-    if(storage_dir_open(dir, NFC_ROLLER_DIR)) {
+    if(storage_dir_open(dir, dir_path)) {
         FileInfo fileinfo;
         char* name_buf = malloc(NFC_ROLLER_NAME_MAX_LEN);
         if(name_buf) {
@@ -206,7 +267,7 @@ static void nfc_roller_scan_files(NfcRollerApp* app) {
             free(name_buf);
         }
     } else {
-        FURI_LOG_W(TAG, "Failed to open directory: %s", NFC_ROLLER_DIR);
+        FURI_LOG_W(TAG, "Failed to open directory: %s", dir_path);
     }
 
     /* storage_dir_close must always be called even if open failed */
@@ -218,7 +279,60 @@ static void nfc_roller_scan_files(NfcRollerApp* app) {
         nfc_roller_sort_files(app);
     }
 
-    FURI_LOG_I(TAG, "Found %zu .nfc files in %s", app->file_count, NFC_ROLLER_DIR);
+    FURI_LOG_I(TAG, "Found %zu .nfc files in %s", app->file_count, dir_path);
+}
+
+static void nfc_roller_scan_subdirs(NfcRollerApp* app) {
+    nfc_roller_free_subdirs(app);
+
+    const char* dir_path = furi_string_get_cstr(app->browse_dir);
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* dir = storage_file_alloc(storage);
+
+    if(storage_dir_open(dir, dir_path)) {
+        FileInfo fileinfo;
+        char* name_buf = malloc(NFC_ROLLER_NAME_MAX_LEN);
+        if(name_buf) {
+            while(storage_dir_read(dir, &fileinfo, name_buf, NFC_ROLLER_NAME_MAX_LEN)) {
+                if(!file_info_is_dir(&fileinfo)) {
+                    continue;
+                }
+                if(name_buf[0] == '.') {
+                    continue;
+                }
+                if(!nfc_roller_append_subdir(app, name_buf)) {
+                    break;
+                }
+            }
+            free(name_buf);
+        }
+    } else {
+        FURI_LOG_W(TAG, "Failed to open folder for browsing: %s", dir_path);
+    }
+
+    storage_dir_close(dir);
+    storage_file_free(dir);
+    furi_record_close(RECORD_STORAGE);
+
+    if(app->subdir_count > 1) {
+        nfc_roller_sort_subdirs(app);
+    }
+}
+
+static bool nfc_roller_can_go_up(const FuriString* path) {
+    return furi_string_cmp_str(path, NFC_ROLLER_ROOT_DIR) != 0;
+}
+
+static void nfc_roller_go_up_dir(FuriString* path) {
+    if(!nfc_roller_can_go_up(path)) {
+        return;
+    }
+    size_t slash = furi_string_search_rchar(path, '/');
+    if(slash != FURI_STRING_FAILURE && slash >= strlen(NFC_ROLLER_ROOT_DIR)) {
+        furi_string_left(path, slash);
+    } else {
+        furi_string_set_str(path, NFC_ROLLER_ROOT_DIR);
+    }
 }
 
 static NfcCommand nfc_roller_listener_callback(NfcGenericEvent event, void* context) {
@@ -248,8 +362,9 @@ static bool nfc_roller_emulate_current(NfcRollerApp* app) {
         return false;
     }
 
+    const char* dir_path = furi_string_get_cstr(app->current_dir);
     const char* filename = furi_string_get_cstr(app->files[file_index].name);
-    FuriString* full_path = furi_string_alloc_printf("%s/%s", NFC_ROLLER_DIR, filename);
+    FuriString* full_path = furi_string_alloc_printf("%s/%s", dir_path, filename);
 
     app->nfc_device = nfc_device_alloc();
     bool loaded = nfc_device_load(app->nfc_device, furi_string_get_cstr(full_path));
@@ -412,9 +527,7 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
     if(sel_count > 0) {
         elements_button_center(canvas, is_rolling ? "Stop" : "Start");
     }
-    if(file_count > 0) {
-        elements_button_right(canvas, "Keys");
-    }
+    elements_button_right(canvas, "Keys");
 }
 
 static void nfc_roller_draw_select(Canvas* canvas, NfcRollerApp* app) {
@@ -441,7 +554,7 @@ static void nfc_roller_draw_select(Canvas* canvas, NfcRollerApp* app) {
 
     /* List rows */
     FuriString* row_text = furi_string_alloc();
-    for(size_t i = 0; i < NFC_ROLLER_SELECT_VISIBLE_ROWS; i++) {
+    for(size_t i = 0; i < NFC_ROLLER_LIST_VISIBLE_ROWS; i++) {
         size_t row = scroll + i;
         if(row >= total_rows) {
             break;
@@ -459,8 +572,12 @@ static void nfc_roller_draw_select(Canvas* canvas, NfcRollerApp* app) {
         }
 
         if(row == 0) {
-            canvas_draw_str(canvas, 4, y + 9, "Select All");
+            furi_string_printf(row_text, "Dir: %s", furi_string_get_cstr(app->current_dir));
+            elements_string_fit_width(canvas, row_text, 118);
+            canvas_draw_str(canvas, 3, y + 9, furi_string_get_cstr(row_text));
         } else if(row == 1) {
+            canvas_draw_str(canvas, 4, y + 9, "Select All");
+        } else if(row == 2) {
             canvas_draw_str(canvas, 4, y + 9, "Select None");
         } else {
             size_t file_idx = row - NFC_ROLLER_SELECT_ACTION_ROWS;
@@ -474,7 +591,69 @@ static void nfc_roller_draw_select(Canvas* canvas, NfcRollerApp* app) {
     furi_string_free(row_text);
 
     canvas_set_color(canvas, ColorBlack);
-    if(total_rows > NFC_ROLLER_SELECT_VISIBLE_ROWS) {
+    if(total_rows > NFC_ROLLER_LIST_VISIBLE_ROWS) {
+        elements_scrollbar_pos(canvas, 125, 14, 49, cursor, total_rows);
+    }
+
+    furi_mutex_release(app->mutex);
+}
+
+static void nfc_roller_draw_folder(Canvas* canvas, NfcRollerApp* app) {
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+
+    bool can_up = nfc_roller_can_go_up(app->browse_dir);
+    size_t action_rows = can_up ? 2 : 1; /* Row 0: [Use this folder], optional Row 1: .. */
+    size_t total_rows = action_rows + app->subdir_count;
+    size_t cursor = app->folder_cursor;
+    size_t scroll = app->folder_scroll;
+
+    canvas_clear(canvas);
+    canvas_set_color(canvas, ColorBlack);
+
+    /* Header bar: current browsed path */
+    canvas_set_font(canvas, FontPrimary);
+    FuriString* header = furi_string_alloc_set(app->browse_dir);
+    elements_string_fit_width(canvas, header, 124);
+    canvas_draw_str(canvas, 2, 10, furi_string_get_cstr(header));
+    furi_string_free(header);
+
+    canvas_draw_line(canvas, 0, 12, 127, 12);
+
+    canvas_set_font(canvas, FontSecondary);
+    FuriString* row_text = furi_string_alloc();
+
+    for(size_t i = 0; i < NFC_ROLLER_LIST_VISIBLE_ROWS; i++) {
+        size_t row = scroll + i;
+        if(row >= total_rows) {
+            break;
+        }
+
+        int32_t y = 14 + (int32_t)(i * 12);
+        bool highlighted = (row == cursor);
+
+        if(highlighted) {
+            canvas_set_color(canvas, ColorBlack);
+            canvas_draw_box(canvas, 0, y, 123, 12);
+            canvas_set_color(canvas, ColorWhite);
+        } else {
+            canvas_set_color(canvas, ColorBlack);
+        }
+
+        if(row == 0) {
+            canvas_draw_str(canvas, 4, y + 9, "[Use this folder]");
+        } else if(can_up && row == 1) {
+            canvas_draw_str(canvas, 4, y + 9, ".. (Up)");
+        } else {
+            size_t dir_idx = row - action_rows;
+            furi_string_printf(row_text, "%s/", furi_string_get_cstr(app->subdirs[dir_idx]));
+            elements_string_fit_width(canvas, row_text, 118);
+            canvas_draw_str(canvas, 4, y + 9, furi_string_get_cstr(row_text));
+        }
+    }
+    furi_string_free(row_text);
+
+    canvas_set_color(canvas, ColorBlack);
+    if(total_rows > NFC_ROLLER_LIST_VISIBLE_ROWS) {
         elements_scrollbar_pos(canvas, 125, 14, 49, cursor, total_rows);
     }
 
@@ -488,14 +667,26 @@ static void nfc_roller_draw_callback(Canvas* canvas, void* context) {
     AppView current_view = app->view;
     furi_mutex_release(app->mutex);
 
-    if(current_view == AppViewSelect) {
+    if(current_view == AppViewFolder) {
+        nfc_roller_draw_folder(canvas, app);
+    } else if(current_view == AppViewSelect) {
         nfc_roller_draw_select(canvas, app);
     } else {
         nfc_roller_draw_main(canvas, app);
     }
 }
 
+static void nfc_roller_update_scroll(size_t cursor, size_t* scroll) {
+    if(cursor < *scroll) {
+        *scroll = cursor;
+    } else if(cursor >= *scroll + NFC_ROLLER_LIST_VISIBLE_ROWS) {
+        *scroll = cursor - NFC_ROLLER_LIST_VISIBLE_ROWS + 1;
+    }
+}
+
 static void nfc_roller_handle_select_input(NfcRollerApp* app, InputKey key, InputType type) {
+    bool open_folder_browser = false;
+
     furi_mutex_acquire(app->mutex, FuriWaitForever);
 
     size_t total_rows = app->file_count + NFC_ROLLER_SELECT_ACTION_ROWS;
@@ -509,33 +700,25 @@ static void nfc_roller_handle_select_input(NfcRollerApp* app, InputKey key, Inpu
         app->load_error = false;
     } else if(key == InputKeyUp && (type == InputTypeShort || type == InputTypeRepeat)) {
         if(total_rows > 0) {
-            if(app->select_cursor == 0) {
-                app->select_cursor = total_rows - 1;
-            } else {
-                app->select_cursor--;
-            }
-            if(app->select_cursor < app->select_scroll) {
-                app->select_scroll = app->select_cursor;
-            } else if(app->select_cursor >= app->select_scroll + NFC_ROLLER_SELECT_VISIBLE_ROWS) {
-                app->select_scroll = app->select_cursor - NFC_ROLLER_SELECT_VISIBLE_ROWS + 1;
-            }
+            app->select_cursor = (app->select_cursor == 0) ? (total_rows - 1) : (app->select_cursor - 1);
+            nfc_roller_update_scroll(app->select_cursor, &app->select_scroll);
         }
     } else if(key == InputKeyDown && (type == InputTypeShort || type == InputTypeRepeat)) {
         if(total_rows > 0) {
             app->select_cursor = (app->select_cursor + 1) % total_rows;
-            if(app->select_cursor < app->select_scroll) {
-                app->select_scroll = app->select_cursor;
-            } else if(app->select_cursor >= app->select_scroll + NFC_ROLLER_SELECT_VISIBLE_ROWS) {
-                app->select_scroll = app->select_cursor - NFC_ROLLER_SELECT_VISIBLE_ROWS + 1;
-            }
+            nfc_roller_update_scroll(app->select_cursor, &app->select_scroll);
         }
     } else if(key == InputKeyOk && type == InputTypeShort) {
         if(app->select_cursor == 0) {
+            /* Open folder browser starting from current_dir */
+            furi_string_set(app->browse_dir, app->current_dir);
+            open_folder_browser = true;
+        } else if(app->select_cursor == 1) {
             /* Select All */
             for(size_t i = 0; i < app->file_count; i++) {
                 app->files[i].selected = true;
             }
-        } else if(app->select_cursor == 1) {
+        } else if(app->select_cursor == 2) {
             /* Select None */
             for(size_t i = 0; i < app->file_count; i++) {
                 app->files[i].selected = false;
@@ -549,6 +732,73 @@ static void nfc_roller_handle_select_input(NfcRollerApp* app, InputKey key, Inpu
     }
 
     furi_mutex_release(app->mutex);
+
+    if(open_folder_browser) {
+        nfc_roller_scan_subdirs(app);
+        furi_mutex_acquire(app->mutex, FuriWaitForever);
+        app->view = AppViewFolder;
+        furi_mutex_release(app->mutex);
+    }
+}
+
+static void nfc_roller_handle_folder_input(NfcRollerApp* app, InputKey key, InputType type) {
+    bool rescan_subdirs = false;
+    bool apply_folder = false;
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+
+    bool can_up = nfc_roller_can_go_up(app->browse_dir);
+    size_t action_rows = can_up ? 2 : 1;
+    size_t total_rows = action_rows + app->subdir_count;
+
+    if(key == InputKeyBack && type == InputTypeShort) {
+        app->view = AppViewSelect;
+    } else if(key == InputKeyLeft && type == InputTypeShort) {
+        if(can_up) {
+            nfc_roller_go_up_dir(app->browse_dir);
+            rescan_subdirs = true;
+        } else {
+            app->view = AppViewSelect;
+        }
+    } else if(key == InputKeyUp && (type == InputTypeShort || type == InputTypeRepeat)) {
+        if(total_rows > 0) {
+            app->folder_cursor = (app->folder_cursor == 0) ? (total_rows - 1) : (app->folder_cursor - 1);
+            nfc_roller_update_scroll(app->folder_cursor, &app->folder_scroll);
+        }
+    } else if(key == InputKeyDown && (type == InputTypeShort || type == InputTypeRepeat)) {
+        if(total_rows > 0) {
+            app->folder_cursor = (app->folder_cursor + 1) % total_rows;
+            nfc_roller_update_scroll(app->folder_cursor, &app->folder_scroll);
+        }
+    } else if(key == InputKeyOk && type == InputTypeShort) {
+        if(app->folder_cursor == 0) {
+            /* Use this folder */
+            furi_string_set(app->current_dir, app->browse_dir);
+            apply_folder = true;
+        } else if(can_up && app->folder_cursor == 1) {
+            nfc_roller_go_up_dir(app->browse_dir);
+            rescan_subdirs = true;
+        } else {
+            size_t dir_idx = app->folder_cursor - action_rows;
+            if(dir_idx < app->subdir_count) {
+                furi_string_cat_printf(
+                    app->browse_dir, "/%s", furi_string_get_cstr(app->subdirs[dir_idx]));
+                rescan_subdirs = true;
+            }
+        }
+    }
+
+    furi_mutex_release(app->mutex);
+
+    if(rescan_subdirs) {
+        nfc_roller_scan_subdirs(app);
+    } else if(apply_folder) {
+        nfc_roller_scan_files(app);
+        furi_mutex_acquire(app->mutex, FuriWaitForever);
+        app->view = AppViewSelect;
+        app->load_error = false;
+        furi_mutex_release(app->mutex);
+    }
 }
 
 static NfcRollerApp* nfc_roller_app_alloc(void) {
@@ -557,6 +807,8 @@ static NfcRollerApp* nfc_roller_app_alloc(void) {
 
     app->view = AppViewMain;
     app->delay_ms = NFC_ROLLER_DELAY_DEFAULT_MS;
+    app->current_dir = furi_string_alloc_set_str(NFC_ROLLER_DEFAULT_DIR);
+    app->browse_dir = furi_string_alloc_set_str(NFC_ROLLER_DEFAULT_DIR);
     app->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     app->event_queue = furi_message_queue_alloc(16, sizeof(AppEvent));
     app->timer = furi_timer_alloc(nfc_roller_timer_callback, FuriTimerTypePeriodic, app);
@@ -589,6 +841,9 @@ static void nfc_roller_app_free(NfcRollerApp* app) {
     furi_mutex_free(app->mutex);
 
     nfc_roller_free_files(app);
+    nfc_roller_free_subdirs(app);
+    furi_string_free(app->current_dir);
+    furi_string_free(app->browse_dir);
     free(app);
 }
 
@@ -628,6 +883,12 @@ int32_t nfc_roller_app(void* p) {
             InputKey key = event.input.key;
             InputType type = event.input.type;
 
+            if(app->view == AppViewFolder) {
+                nfc_roller_handle_folder_input(app, key, type);
+                view_port_update(app->view_port);
+                continue;
+            }
+
             if(app->view == AppViewSelect) {
                 nfc_roller_handle_select_input(app, key, type);
                 view_port_update(app->view_port);
@@ -644,15 +905,13 @@ int32_t nfc_roller_app(void* p) {
                 }
                 view_port_update(app->view_port);
             } else if(key == InputKeyRight && type == InputTypeShort) {
-                if(app->file_count > 0) {
-                    if(app->is_rolling) {
-                        nfc_roller_stop_rolling(app);
-                    }
-                    furi_mutex_acquire(app->mutex, FuriWaitForever);
-                    app->view = AppViewSelect;
-                    furi_mutex_release(app->mutex);
-                    view_port_update(app->view_port);
+                if(app->is_rolling) {
+                    nfc_roller_stop_rolling(app);
                 }
+                furi_mutex_acquire(app->mutex, FuriWaitForever);
+                app->view = AppViewSelect;
+                furi_mutex_release(app->mutex);
+                view_port_update(app->view_port);
             } else if(key == InputKeyLeft && (type == InputTypeShort || type == InputTypeRepeat)) {
                 size_t sel_count = nfc_roller_selected_count(app);
                 if(sel_count > 0) {

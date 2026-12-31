@@ -4,8 +4,9 @@ A Flipper Zero application (`.fap`) written in C using [uFBT](https://github.com
 
 ## Features
 
-- Scans `/ext/nfc/` (`EXT_PATH("nfc")`) for all `.nfc` files, automatically skipping subdirectories (such as `assets`) and hidden dotfiles (`.`).
-- All keys are selected by default, with a built-in **Select Keys** menu (`Select All`, `Select None`, and per-key toggles).
+- Scans `/ext/nfc/` (`EXT_PATH("nfc")`) by default for all `.nfc` files, automatically skipping subdirectories (such as `assets`) and hidden dotfiles (`.`).
+- Built-in folder browser inside the **Select Keys** menu (`Dir: /ext/nfc`) to pick any directory on the SD card.
+- All keys in the active folder are selected by default, with `Select All`, `Select None`, and per-key toggles.
 - Continuously loops through the selected keys, wrapping back to the first key after the last one.
 - Displays the active filename, card index (e.g., `1/10`), current delay interval in seconds, and status (`Stopped` / `Rolling`).
 - Uses Flipper Zero's `nfc_device_load` and `nfc_listener` APIs to emulate each card in sequence.
@@ -27,9 +28,18 @@ A Flipper Zero application (`.fap`) written in C using [uFBT](https://github.com
 
 | Button | Action |
 | --- | --- |
-| **Up / Down** | Navigate `Select All`, `Select None`, and individual `.nfc` files |
-| **OK** | Trigger `Select All` / `Select None` or toggle `[x]` / `[ ]` for the highlighted key |
+| **Up / Down** | Navigate `Dir: ...`, `Select All`, `Select None`, and individual `.nfc` files |
+| **OK** | Open folder browser (`Dir:`), trigger `Select All` / `Select None`, or toggle `[x]` / `[ ]` |
 | **Back / Left** | Return to the main view |
+
+### Folder Browser View
+
+| Button | Action |
+| --- | --- |
+| **Up / Down** | Navigate `[Use this folder]`, `.. (Up)`, and subdirectories |
+| **OK** | Select current folder, go up, or enter a subdirectory |
+| **Left** | Go up one directory level |
+| **Back** | Cancel and return to **Select Keys** |
 
 ## Building
 
