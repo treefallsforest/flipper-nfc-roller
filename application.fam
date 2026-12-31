@@ -1,0 +1,14 @@
+App(
+    appid="nfc_roller",
+    name="NFC Roller",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="nfc_roller_app",
+    requires=[
+        "gui",
+        "storage",
+    ],
+    stack_size=4 * 1024,
+    fap_category="NFC",
+    fap_version="1.0",
+    fap_description="Automatically cycles and emulates .nfc files from /ext/nfc/",
+)
