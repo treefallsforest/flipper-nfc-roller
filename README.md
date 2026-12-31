@@ -50,7 +50,16 @@ NFC Roller does not read, crack, or extract NFC cards itself. Reading and saving
 | **Left** | Go up one directory level |
 | **Back** | Cancel and return to **Select Keys** |
 
-## Building
+## Installation (Prebuilt `.fap`)
+
+You don't need to compile the app yourself if you are running Flipper Zero Official Firmware **1.5.1** (API `88.2`):
+
+1. Download the ready-to-use `nfc_roller.fap` from the [Latest Release](https://github.com/treefallsforest/flipper-nfc-roller/releases/latest) or directly from [`dist/nfc_roller.fap`](dist/nfc_roller.fap).
+2. Connect your Flipper Zero via USB and open **qFlipper** → **File Manager**.
+3. Copy `nfc_roller.fap` to `SD Card/apps/NFC/nfc_roller.fap`.
+4. Launch **Apps → NFC → NFC Roller** on your Flipper Zero.
+
+## Building from Source
 
 Install [uFBT](https://github.com/flipperdevices/flipperzero-ufbt) and build the `.fap`:
 
