@@ -12,6 +12,13 @@ A Flipper Zero application (`.fap`) written in C using [uFBT](https://github.com
 - Uses Flipper Zero's `nfc_device_load` and `nfc_listener` APIs to emulate each card in sequence.
 - Properly stops and frees `NfcListener` and `NfcDevice` instances between every switch and upon exit.
 
+## Reading and Preparing Keys
+
+NFC Roller does not read, crack, or extract NFC cards itself. Reading and saving NFC keys relies entirely on Flipper Zero's built-in **NFC** application:
+
+1. Use Flipper Zero's built-in **NFC → Read** (and any standard Flipper NFC tools) to read and save your tags as `.nfc` files.
+2. By default, Flipper Zero saves them to `/ext/nfc/` on the SD card, which NFC Roller scans automatically (or you can choose another folder from the **Keys → Dir** menu).
+
 ## Controls
 
 ### Main View
