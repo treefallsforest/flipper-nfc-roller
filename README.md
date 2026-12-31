@@ -26,7 +26,7 @@ NFC Roller does not read, crack, or extract NFC cards itself. Reading and saving
 | Button | Action |
 | --- | --- |
 | **OK** | Start / stop automatic rolling |
-| **Up / Down** | Adjust switching delay (`0.5 s` steps, `0.5 s` – `5.0 s`, default `1.0 s`) |
+| **Up / Down** | Adjust switching delay (`0.5 s` steps, `0.5 s` – `5.0 s`, default `3.0 s`) |
 | **Right** | Open **Select Keys** menu |
 | **Left** | Manually advance to the next selected key |
 | **Back** | Stop emulation and exit the app |
