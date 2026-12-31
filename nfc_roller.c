@@ -35,7 +35,7 @@
 #define NFC_ROLLER_GAP_MIN_MS     0U
 #define NFC_ROLLER_GAP_MAX_MS     2000U
 #define NFC_ROLLER_GAP_STEP_MS    200U
-#define NFC_ROLLER_GAP_DEFAULT_MS 0U
+#define NFC_ROLLER_GAP_DEFAULT_MS 200U
 
 #define NFC_ROLLER_LIST_VISIBLE_ROWS  4U
 #define NFC_ROLLER_SELECT_ACTION_ROWS 4U /* Row 0: Dir, Row 1: Gap, Row 2: Select All, Row 3: Select None */

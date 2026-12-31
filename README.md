@@ -9,7 +9,7 @@ A Flipper Zero application (`.fap`) written in C using [uFBT](https://github.com
 - All keys in the active folder are selected by default, with `Select All`, `Select None`, and per-key toggles.
 - Continuously loops through the selected keys, wrapping back to the first key after the last one.
 - Displays the active filename, card index (e.g., `1/10`), emulation delay, inter-card gap, and status (`Stopped` / `Rolling` / `Gap`).
-- Configurable silent pause (**Gap**) between cards (`0.0 s` – `2.0 s` in `0.2 s` steps, default `0.0 s`) for readers that need a card-removal pause before accepting the next tag.
+- Configurable silent pause (**Gap**) between cards (`0.0 s` – `2.0 s` in `0.2 s` steps, default `0.2 s`) for readers that need a card-removal pause before accepting the next tag.
 - Uses Flipper Zero's `nfc_device_load` and `nfc_listener` APIs to emulate each card in sequence.
 - Properly stops and frees `NfcListener` and `NfcDevice` instances between every switch and upon exit.
 
@@ -36,7 +36,7 @@ NFC Roller does not read, crack, or extract NFC cards itself. Reading and saving
 
 | Button | Action |
 | --- | --- |
-| **Up / Down** | Navigate `Dir: ...`, `Gap: < 0.0 s >`, `Select All`, `Select None`, and individual `.nfc` files |
+| **Up / Down** | Navigate `Dir: ...`, `Gap: < 0.2 s >`, `Select All`, `Select None`, and individual `.nfc` files |
 | **OK** | Open folder browser (`Dir:`), cycle `Gap`, trigger `Select All` / `Select None`, or toggle `[x]` / `[ ]` |
 | **Left / Right** | Adjust `Gap` (`0.0 s` – `2.0 s`, `0.2 s` steps) when highlighted; `Left` on other rows returns to the main view |
 | **Back** | Return to the main view |
