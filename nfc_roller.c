@@ -32,8 +32,13 @@
 #define NFC_ROLLER_DELAY_STEP_MS    500U
 #define NFC_ROLLER_DELAY_DEFAULT_MS 3000U
 
+#define NFC_ROLLER_GAP_MIN_MS     0U
+#define NFC_ROLLER_GAP_MAX_MS     2000U
+#define NFC_ROLLER_GAP_STEP_MS    200U
+#define NFC_ROLLER_GAP_DEFAULT_MS 0U
+
 #define NFC_ROLLER_LIST_VISIBLE_ROWS  4U
-#define NFC_ROLLER_SELECT_ACTION_ROWS 3U /* Row 0: Dir, Row 1: Select All, Row 2: Select None */
+#define NFC_ROLLER_SELECT_ACTION_ROWS 4U /* Row 0: Dir, Row 1: Gap, Row 2: Select All, Row 3: Select None */
 
 typedef enum {
     AppViewMain,
@@ -89,7 +94,9 @@ typedef struct {
     size_t folder_scroll;
 
     uint32_t delay_ms;
+    uint32_t gap_ms;
     bool is_rolling;
+    bool is_in_gap;
     bool load_error;
 } NfcRollerApp;
 
@@ -416,6 +423,7 @@ static void nfc_roller_start_rolling(NfcRollerApp* app) {
 
     furi_mutex_acquire(app->mutex, FuriWaitForever);
     app->is_rolling = true;
+    app->is_in_gap = false;
     app->load_error = !ok;
     furi_mutex_release(app->mutex);
 
@@ -428,6 +436,7 @@ static void nfc_roller_stop_rolling(NfcRollerApp* app) {
 
     furi_mutex_acquire(app->mutex, FuriWaitForever);
     app->is_rolling = false;
+    app->is_in_gap = false;
     app->load_error = false;
     furi_mutex_release(app->mutex);
 }
@@ -455,7 +464,9 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
     size_t sel_count = nfc_roller_selected_count(app);
     size_t selected_pos = app->selected_pos;
     uint32_t delay_ms = app->delay_ms;
+    uint32_t gap_ms = app->gap_ms;
     bool is_rolling = app->is_rolling;
+    bool is_in_gap = app->is_in_gap;
     bool load_error = app->load_error;
 
     FuriString* display_name = furi_string_alloc();
@@ -481,7 +492,8 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
     if(is_rolling) {
         canvas_draw_rbox(canvas, 84, 1, 42, 11, 2);
         canvas_set_color(canvas, ColorWhite);
-        canvas_draw_str_aligned(canvas, 105, 6, AlignCenter, AlignCenter, "Rolling");
+        canvas_draw_str_aligned(
+            canvas, 105, 6, AlignCenter, AlignCenter, is_in_gap ? "Gap" : "Rolling");
         canvas_set_color(canvas, ColorBlack);
     } else {
         canvas_draw_rframe(canvas, 84, 1, 42, 11, 2);
@@ -494,11 +506,11 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
     canvas_set_font(canvas, FontPrimary);
     elements_string_fit_width(canvas, display_name, 124);
     canvas_draw_str_aligned(
-        canvas, 64, 24, AlignCenter, AlignCenter, furi_string_get_cstr(display_name));
+        canvas, 64, 22, AlignCenter, AlignCenter, furi_string_get_cstr(display_name));
 
     furi_string_free(display_name);
 
-    /* Index (e.g. 1/10) and Delay in seconds */
+    /* Index (e.g. 1/10), Delay and Gap in seconds */
     canvas_set_font(canvas, FontSecondary);
     char info_buf[32];
 
@@ -507,7 +519,7 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
     } else {
         snprintf(info_buf, sizeof(info_buf), "0/0");
     }
-    canvas_draw_str(canvas, 4, 39, info_buf);
+    canvas_draw_str(canvas, 4, 36, info_buf);
 
     uint32_t delay_sec = delay_ms / 1000U;
     uint32_t delay_tenths = (delay_ms % 1000U) / 100U;
@@ -517,10 +529,20 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
         "Delay: %lu.%lu s",
         (unsigned long)delay_sec,
         (unsigned long)delay_tenths);
-    canvas_draw_str_aligned(canvas, 124, 39, AlignRight, AlignBottom, info_buf);
+    canvas_draw_str_aligned(canvas, 124, 36, AlignRight, AlignBottom, info_buf);
+
+    uint32_t gap_sec = gap_ms / 1000U;
+    uint32_t gap_tenths = (gap_ms % 1000U) / 100U;
+    snprintf(
+        info_buf,
+        sizeof(info_buf),
+        "Gap: %lu.%lu s",
+        (unsigned long)gap_sec,
+        (unsigned long)gap_tenths);
+    canvas_draw_str(canvas, 4, 46, info_buf);
 
     if(load_error) {
-        canvas_draw_str_aligned(canvas, 64, 48, AlignCenter, AlignBottom, "Load/Emulate failed");
+        canvas_draw_str_aligned(canvas, 124, 46, AlignRight, AlignBottom, "Load error");
     }
 
     /* Bottom controls */
@@ -576,8 +598,17 @@ static void nfc_roller_draw_select(Canvas* canvas, NfcRollerApp* app) {
             elements_string_fit_width(canvas, row_text, 118);
             canvas_draw_str(canvas, 3, y + 9, furi_string_get_cstr(row_text));
         } else if(row == 1) {
-            canvas_draw_str(canvas, 4, y + 9, "Select All");
+            uint32_t gap_sec = app->gap_ms / 1000U;
+            uint32_t gap_tenths = (app->gap_ms % 1000U) / 100U;
+            furi_string_printf(
+                row_text,
+                "Gap: < %lu.%lu s >",
+                (unsigned long)gap_sec,
+                (unsigned long)gap_tenths);
+            canvas_draw_str(canvas, 4, y + 9, furi_string_get_cstr(row_text));
         } else if(row == 2) {
+            canvas_draw_str(canvas, 4, y + 9, "Select All");
+        } else if(row == 3) {
             canvas_draw_str(canvas, 4, y + 9, "Select None");
         } else {
             size_t file_idx = row - NFC_ROLLER_SELECT_ACTION_ROWS;
@@ -691,13 +722,36 @@ static void nfc_roller_handle_select_input(NfcRollerApp* app, InputKey key, Inpu
 
     size_t total_rows = app->file_count + NFC_ROLLER_SELECT_ACTION_ROWS;
 
-    if((key == InputKeyBack || key == InputKeyLeft) && type == InputTypeShort) {
+    if(key == InputKeyBack && type == InputTypeShort) {
         app->view = AppViewMain;
         size_t sel_count = nfc_roller_selected_count(app);
         if(sel_count == 0 || app->selected_pos >= sel_count) {
             app->selected_pos = 0;
         }
         app->load_error = false;
+    } else if(key == InputKeyLeft && (type == InputTypeShort || type == InputTypeRepeat)) {
+        if(app->select_cursor == 1) {
+            if(app->gap_ms >= NFC_ROLLER_GAP_MIN_MS + NFC_ROLLER_GAP_STEP_MS) {
+                app->gap_ms -= NFC_ROLLER_GAP_STEP_MS;
+            } else {
+                app->gap_ms = NFC_ROLLER_GAP_MIN_MS;
+            }
+        } else if(type == InputTypeShort) {
+            app->view = AppViewMain;
+            size_t sel_count = nfc_roller_selected_count(app);
+            if(sel_count == 0 || app->selected_pos >= sel_count) {
+                app->selected_pos = 0;
+            }
+            app->load_error = false;
+        }
+    } else if(key == InputKeyRight && (type == InputTypeShort || type == InputTypeRepeat)) {
+        if(app->select_cursor == 1) {
+            if(app->gap_ms + NFC_ROLLER_GAP_STEP_MS <= NFC_ROLLER_GAP_MAX_MS) {
+                app->gap_ms += NFC_ROLLER_GAP_STEP_MS;
+            } else {
+                app->gap_ms = NFC_ROLLER_GAP_MAX_MS;
+            }
+        }
     } else if(key == InputKeyUp && (type == InputTypeShort || type == InputTypeRepeat)) {
         if(total_rows > 0) {
             app->select_cursor = (app->select_cursor == 0) ? (total_rows - 1) : (app->select_cursor - 1);
@@ -714,11 +768,18 @@ static void nfc_roller_handle_select_input(NfcRollerApp* app, InputKey key, Inpu
             furi_string_set(app->browse_dir, app->current_dir);
             open_folder_browser = true;
         } else if(app->select_cursor == 1) {
+            /* Cycle inter-card emulation gap */
+            if(app->gap_ms + NFC_ROLLER_GAP_STEP_MS <= NFC_ROLLER_GAP_MAX_MS) {
+                app->gap_ms += NFC_ROLLER_GAP_STEP_MS;
+            } else {
+                app->gap_ms = NFC_ROLLER_GAP_MIN_MS;
+            }
+        } else if(app->select_cursor == 2) {
             /* Select All */
             for(size_t i = 0; i < app->file_count; i++) {
                 app->files[i].selected = true;
             }
-        } else if(app->select_cursor == 2) {
+        } else if(app->select_cursor == 3) {
             /* Select None */
             for(size_t i = 0; i < app->file_count; i++) {
                 app->files[i].selected = false;
@@ -807,11 +868,12 @@ static NfcRollerApp* nfc_roller_app_alloc(void) {
 
     app->view = AppViewMain;
     app->delay_ms = NFC_ROLLER_DELAY_DEFAULT_MS;
+    app->gap_ms = NFC_ROLLER_GAP_DEFAULT_MS;
     app->current_dir = furi_string_alloc_set_str(NFC_ROLLER_DEFAULT_DIR);
     app->browse_dir = furi_string_alloc_set_str(NFC_ROLLER_DEFAULT_DIR);
     app->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     app->event_queue = furi_message_queue_alloc(16, sizeof(AppEvent));
-    app->timer = furi_timer_alloc(nfc_roller_timer_callback, FuriTimerTypePeriodic, app);
+    app->timer = furi_timer_alloc(nfc_roller_timer_callback, FuriTimerTypeOnce, app);
     app->nfc = nfc_alloc();
 
     app->view_port = view_port_alloc();
@@ -866,18 +928,35 @@ int32_t nfc_roller_app(void* p) {
             furi_mutex_acquire(app->mutex, FuriWaitForever);
             size_t sel_count = nfc_roller_selected_count(app);
             bool still_rolling = app->is_rolling && (sel_count > 0);
-            if(still_rolling) {
-                /* Loop back to start after the last selected key */
-                app->selected_pos = (app->selected_pos + 1) % sel_count;
-            }
+            bool was_in_gap = app->is_in_gap;
+            uint32_t delay_ms = app->delay_ms;
+            uint32_t gap_ms = app->gap_ms;
             furi_mutex_release(app->mutex);
 
             if(still_rolling) {
-                bool ok = nfc_roller_emulate_current(app);
-                furi_mutex_acquire(app->mutex, FuriWaitForever);
-                app->load_error = !ok;
-                furi_mutex_release(app->mutex);
-                view_port_update(app->view_port);
+                if(!was_in_gap && gap_ms > 0) {
+                    /* Enter silent inter-card gap before switching to next key */
+                    nfc_roller_stop_emulation(app);
+                    furi_mutex_acquire(app->mutex, FuriWaitForever);
+                    app->is_in_gap = true;
+                    furi_mutex_release(app->mutex);
+                    furi_timer_start(app->timer, furi_ms_to_ticks(gap_ms));
+                    view_port_update(app->view_port);
+                } else {
+                    /* Advance and emulate next selected key (looping back to start) */
+                    furi_mutex_acquire(app->mutex, FuriWaitForever);
+                    app->is_in_gap = false;
+                    app->selected_pos = (app->selected_pos + 1) % sel_count;
+                    furi_mutex_release(app->mutex);
+
+                    bool ok = nfc_roller_emulate_current(app);
+                    furi_mutex_acquire(app->mutex, FuriWaitForever);
+                    app->load_error = !ok;
+                    furi_mutex_release(app->mutex);
+
+                    furi_timer_start(app->timer, furi_ms_to_ticks(delay_ms));
+                    view_port_update(app->view_port);
+                }
             }
         } else if(event.type == AppEventTypeInput) {
             InputKey key = event.input.key;
@@ -917,6 +996,7 @@ int32_t nfc_roller_app(void* p) {
                 if(sel_count > 0) {
                     furi_mutex_acquire(app->mutex, FuriWaitForever);
                     app->selected_pos = (app->selected_pos + 1) % sel_count;
+                    app->is_in_gap = false;
                     bool rolling = app->is_rolling;
                     uint32_t delay_ms = app->delay_ms;
                     app->load_error = false;
@@ -939,10 +1019,11 @@ int32_t nfc_roller_app(void* p) {
                     app->delay_ms = NFC_ROLLER_DELAY_MAX_MS;
                 }
                 bool rolling = app->is_rolling;
+                bool in_gap = app->is_in_gap;
                 uint32_t delay_ms = app->delay_ms;
                 furi_mutex_release(app->mutex);
 
-                if(rolling) {
+                if(rolling && !in_gap) {
                     furi_timer_start(app->timer, furi_ms_to_ticks(delay_ms));
                 }
                 view_port_update(app->view_port);
@@ -954,10 +1035,11 @@ int32_t nfc_roller_app(void* p) {
                     app->delay_ms = NFC_ROLLER_DELAY_MIN_MS;
                 }
                 bool rolling = app->is_rolling;
+                bool in_gap = app->is_in_gap;
                 uint32_t delay_ms = app->delay_ms;
                 furi_mutex_release(app->mutex);
 
-                if(rolling) {
+                if(rolling && !in_gap) {
                     furi_timer_start(app->timer, furi_ms_to_ticks(delay_ms));
                 }
                 view_port_update(app->view_port);
