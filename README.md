@@ -93,3 +93,7 @@ ufbt launch
 ## Legal Notice
 
 This software is for educational and personal backup purposes only. Ensure you comply with local laws and only use it with tags and data you own.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
