@@ -13,6 +13,23 @@ A Flipper Zero application (`.fap`) written in C using [uFBT](https://github.com
 - Uses Flipper Zero's `nfc_device_load` and `nfc_listener` APIs to emulate each card in sequence, safely falling back to parent protocols (e.g. `MIFARE DESFire` / `MIFARE Plus` → `ISO14443-4A`) and automatically skipping unsupported or unreadable files without crashing.
 - Properly stops and frees `NfcListener` and `NfcDevice` instances between every switch and upon exit.
 
+## NFC Capabilities & Protocol Support
+
+NFC Roller supports all NFC card emulation protocols provided by the Flipper Zero firmware (`nfc_device_load` + `nfc_listener`):
+
+- **Direct emulation:**
+  - `ISO 14443-3A` (NFC-A)
+  - `ISO 14443-4A` (NFC-A)
+  - `MIFARE Ultralight` / `NTAG`
+  - `MIFARE Classic` (Mini / 1K / 4K)
+  - `FeliCa`
+- **Parent-protocol fallback (matching Flipper's built-in NFC app):**
+  - `MIFARE DESFire` (EV1 / EV2 / EV3) → emulated at `ISO 14443-4A` level (UID, ATQA, SAK, ATS)
+  - `MIFARE Plus` → emulated at `ISO 14443-4A` level (UID, ATQA, SAK, ATS)
+- **Unsupported / unreadable files:** Protocols without `nfc_listener` support in Flipper's SDK (`ISO 15693-3`, `SLIX`, `ISO 14443-3B`, `ISO 14443-4B`, `ST25TB`) or corrupted `.nfc` files are automatically skipped without crashing.
+- **Accurate emulation timing:** The active roll duration (`Delay`, `0.5 s` – `5.0 s`, default `3.0 s`) starts **only after** loading the `.nfc` file from the SD card and starting `nfc_listener`, so loading large 4K cards never reduces active emulation time.
+- **Inter-card RF silence (`Gap`):** Optionally stops emulation for `0.0 s` – `2.0 s` (default `0.2 s`) between cards for readers that require a card-removal pause before accepting the next UID.
+
 ## Reading and Preparing Keys
 
 NFC Roller does not read, crack, or extract NFC cards itself. Reading and saving NFC keys relies entirely on Flipper Zero's built-in **NFC** application:
