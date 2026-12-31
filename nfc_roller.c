@@ -360,6 +360,29 @@ static void nfc_roller_stop_emulation(NfcRollerApp* app) {
     }
 }
 
+static bool nfc_roller_is_listener_supported(NfcProtocol protocol) {
+    switch(protocol) {
+    case NfcProtocolIso14443_3a:
+    case NfcProtocolIso14443_4a:
+    case NfcProtocolMfUltralight:
+    case NfcProtocolMfClassic:
+    case NfcProtocolFelica:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static NfcProtocol nfc_roller_resolve_emulation_protocol(NfcProtocol protocol) {
+    while(protocol != NfcProtocolInvalid && protocol < NfcProtocolNum) {
+        if(nfc_roller_is_listener_supported(protocol)) {
+            return protocol;
+        }
+        protocol = nfc_protocol_get_parent(protocol);
+    }
+    return NfcProtocolInvalid;
+}
+
 static bool nfc_roller_emulate_current(NfcRollerApp* app) {
     nfc_roller_stop_emulation(app);
 
@@ -384,26 +407,66 @@ static bool nfc_roller_emulate_current(NfcRollerApp* app) {
         return false;
     }
 
-    NfcProtocol protocol = nfc_device_get_protocol(app->nfc_device);
-    if(protocol == NfcProtocolInvalid) {
-        FURI_LOG_W(TAG, "Invalid protocol in %s", filename);
+    NfcProtocol raw_protocol = nfc_device_get_protocol(app->nfc_device);
+    NfcProtocol emu_protocol = nfc_roller_resolve_emulation_protocol(raw_protocol);
+    if(emu_protocol == NfcProtocolInvalid) {
+        FURI_LOG_W(TAG, "Emulation not supported for protocol %d in %s", (int)raw_protocol, filename);
         nfc_device_free(app->nfc_device);
         app->nfc_device = NULL;
         return false;
     }
 
-    const NfcDeviceData* data = nfc_device_get_data(app->nfc_device, protocol);
-    app->listener = nfc_listener_alloc(app->nfc, protocol, data);
+    const NfcDeviceData* data = nfc_device_get_data(app->nfc_device, emu_protocol);
+    if(!data) {
+        FURI_LOG_W(TAG, "Missing protocol data in %s", filename);
+        nfc_device_free(app->nfc_device);
+        app->nfc_device = NULL;
+        return false;
+    }
+
+    app->listener = nfc_listener_alloc(app->nfc, emu_protocol, data);
     if(!app->listener) {
-        FURI_LOG_W(TAG, "Emulation not supported for %s", filename);
+        FURI_LOG_W(TAG, "Failed to allocate listener for %s", filename);
         nfc_device_free(app->nfc_device);
         app->nfc_device = NULL;
         return false;
     }
 
     nfc_listener_start(app->listener, nfc_roller_listener_callback, app);
-    FURI_LOG_I(TAG, "Emulating [%zu/%zu] %s", app->selected_pos + 1, sel_count, filename);
+    if(emu_protocol != raw_protocol) {
+        FURI_LOG_I(
+            TAG,
+            "Emulating [%zu/%zu] %s via parent protocol %d",
+            app->selected_pos + 1,
+            sel_count,
+            filename,
+            (int)emu_protocol);
+    } else {
+        FURI_LOG_I(TAG, "Emulating [%zu/%zu] %s", app->selected_pos + 1, sel_count, filename);
+    }
     return true;
+}
+
+static bool nfc_roller_emulate_from_current(NfcRollerApp* app) {
+    size_t sel_count = nfc_roller_selected_count(app);
+    if(sel_count == 0) {
+        return false;
+    }
+
+    /* Try current key; if unsupported or unreadable, automatically skip to next valid key */
+    for(size_t attempt = 0; attempt < sel_count; attempt++) {
+        if(nfc_roller_emulate_current(app)) {
+            return true;
+        }
+        if(sel_count == 1) {
+            break;
+        }
+        furi_mutex_acquire(app->mutex, FuriWaitForever);
+        app->selected_pos = (app->selected_pos + 1) % sel_count;
+        furi_mutex_release(app->mutex);
+    }
+
+    return false;
 }
 
 static void nfc_roller_start_rolling(NfcRollerApp* app) {
@@ -419,7 +482,7 @@ static void nfc_roller_start_rolling(NfcRollerApp* app) {
     uint32_t delay_ms = app->delay_ms;
     furi_mutex_release(app->mutex);
 
-    bool ok = nfc_roller_emulate_current(app);
+    bool ok = nfc_roller_emulate_from_current(app);
 
     furi_mutex_acquire(app->mutex, FuriWaitForever);
     app->is_rolling = true;
@@ -542,7 +605,7 @@ static void nfc_roller_draw_main(Canvas* canvas, NfcRollerApp* app) {
     canvas_draw_str(canvas, 4, 46, info_buf);
 
     if(load_error) {
-        canvas_draw_str_aligned(canvas, 124, 46, AlignRight, AlignBottom, "Load error");
+        canvas_draw_str_aligned(canvas, 124, 46, AlignRight, AlignBottom, "Unsupported");
     }
 
     /* Bottom controls */
@@ -949,7 +1012,7 @@ int32_t nfc_roller_app(void* p) {
                     app->selected_pos = (app->selected_pos + 1) % sel_count;
                     furi_mutex_release(app->mutex);
 
-                    bool ok = nfc_roller_emulate_current(app);
+                    bool ok = nfc_roller_emulate_from_current(app);
                     furi_mutex_acquire(app->mutex, FuriWaitForever);
                     app->load_error = !ok;
                     furi_mutex_release(app->mutex);
@@ -1003,7 +1066,7 @@ int32_t nfc_roller_app(void* p) {
                     furi_mutex_release(app->mutex);
 
                     if(rolling) {
-                        bool ok = nfc_roller_emulate_current(app);
+                        bool ok = nfc_roller_emulate_from_current(app);
                         furi_mutex_acquire(app->mutex, FuriWaitForever);
                         app->load_error = !ok;
                         furi_mutex_release(app->mutex);

@@ -10,7 +10,7 @@ A Flipper Zero application (`.fap`) written in C using [uFBT](https://github.com
 - Continuously loops through the selected keys, wrapping back to the first key after the last one.
 - Displays the active filename, card index (e.g., `1/10`), emulation delay, inter-card gap, and status (`Stopped` / `Rolling` / `Gap`).
 - Configurable silent pause (**Gap**) between cards (`0.0 s` – `2.0 s` in `0.2 s` steps, default `0.2 s`) for readers that need a card-removal pause before accepting the next tag.
-- Uses Flipper Zero's `nfc_device_load` and `nfc_listener` APIs to emulate each card in sequence.
+- Uses Flipper Zero's `nfc_device_load` and `nfc_listener` APIs to emulate each card in sequence, safely falling back to parent protocols (e.g. `MIFARE DESFire` / `MIFARE Plus` → `ISO14443-4A`) and automatically skipping unsupported or unreadable files without crashing.
 - Properly stops and frees `NfcListener` and `NfcDevice` instances between every switch and upon exit.
 
 ## Reading and Preparing Keys
